@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>N.E.T.R.A. MK-IV — Autonomous Rover Mission Control</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- TOP TELEMETRY & WORKING ADDRESS BAR -->
+    <header class="topbar">
+      <div class="brand-cluster">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="32" height="32">
+            <polygon points="18,2 33,10 33,26 18,34 3,26 3,10" fill="none" stroke="#00e5ff" stroke-width="2" />
+            <circle cx="18" cy="18" r="5" fill="#00e5ff" opacity="0.85" />
+            <line x1="18" y1="2" x2="18" y2="11" stroke="#00e5ff" stroke-width="1.5" />
+            <line x1="18" y1="25" x2="18" y2="34" stroke="#00e5ff" stroke-width="1.5" />
+            <line x1="4" y1="18" x2="11" y2="18" stroke="#00e5ff" stroke-width="1.5" />
+            <line x1="25" y1="18" x2="32" y2="18" stroke="#00e5ff" stroke-width="1.5" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">N.E.T.R.A. <span class="badge-mk">MK-IV</span></div>
+          <div class="brand-sub">Networked Exploration &amp; Telemetry Rover Architecture</div>
+        </div>
+      </div>
+
+      <!-- Working Rover Network Endpoint Address Bar -->
+      <div class="address-cluster" aria-label="Rover Network Address">
+        <div class="address-field-group">
+          <label for="roverAddressInput" class="micro-label">ROVER ENDPOINT ADDRESS</label>
+          <div class="address-input-row">
+            <span id="connLed" class="status-led led-online" title="Connection Status"></span>
+            <input
+              id="roverAddressInput"
+              type="text"
+              class="address-input"
+              value="sim://netra-mk4.local:8080/telemetry"
+              spellcheck="false"
+              aria-label="Rover network endpoint URL"
+            />
+            <select id="addressPresetSelect" class="preset-select" aria-label="Address Presets">
+              <option value="sim://netra-mk4.local:8080/telemetry">SIM (Local Physics)</option>
+              <option value="ws://192.168.4.1:81/ws">Wi-Fi AP (ws://192.168.4.1:81)</option>
+              <option value="wss://rover.netra.io:8443/cmd">Cloud Relay (wss://...)</option>
+              <option value="http://netra-rover.local:8000/api/v1/drive">HTTP Bridge (:8000)</option>
+            </select>
+            <button id="btnConnect" class="btn btn-primary" type="button">CONNECT</button>
+            <button id="btnPing" class="btn btn-ghost" type="button" title="Ping Rover Address">PING</button>
+            <button id="btnCopyAddr" class="btn btn-ghost" type="button" title="Copy Rover Address">COPY</button>
+          </div>
+        </div>
+
+        <div class="net-metrics">
+          <div class="metric-pill">
+            <span class="micro-label">LINK</span>
+            <span id="netStatusText" class="mono val-ok">ONLINE</span>
+          </div>
+          <div class="metric-pill">
+            <span class="micro-label">RTT</span>
+            <span id="netLatencyText" class="mono">4 ms</span>
+          </div>
+          <div class="metric-pill">
+            <span class="micro-label">TX/RX</span>
+            <span id="netRateText" class="mono">60 Hz</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Emergency & Mission Quick Actions -->
+      <div class="topbar-actions">
+        <div class="sol-clock">
+          <span class="micro-label">MISSION CLOCK</span>
+          <span id="missionClock" class="mono">SOL 042 · 00:00:00</span>
+        </div>
+        <button id="btnRth" class="btn btn-amber" type="button" title="Return to Home Base [H]">RTH [H]</button>
+        <button id="btnEstop" class="btn btn-danger" type="button" title="Emergency Stop [Space]">E-STOP</button>
+      </div>
+    </header>
+
+    <!-- MAIN 3-COLUMN TACTICAL WORKSPACE -->
+    <main class="workspace-grid">
+      <!-- LEFT COLUMN: REALISTIC ROVER SCHEMATIC + 6-WHEEL TELEMETRY -->
+      <section class="panel panel-left">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span class="dot-accent"></span>
+            CHASSIS &amp; ROCKER-BOGIE KINEMATICS
+          </div>
+          <div class="view-switcher" role="group" aria-label="Rover View Mode">
+            <button class="chip-btn active" data-rover-view="iso" type="button">3D ISO</button>
+            <button class="chip-btn" data-rover-view="side" type="button">SIDE</button>
+            <button class="chip-btn" data-rover-view="top" type="button">TOP CAD</button>
+          </div>
+        </div>
+
+        <div class="canvas-stage rover-stage">
+          <canvas id="roverModelCanvas" width="540" height="360"></canvas>
+          <div class="hud-overlay-tl">
+            <span class="hud-tag">SYS: ROCKER-BOGIE 6WD</span>
+            <span id="hudDriveModeTag" class="hud-tag">MODE: ACKERMANN</span>
+          </div>
+          <div class="hud-overlay-bl">
+            <span id="hudArmTag" class="hud-tag">ARM: STOWED</span>
+            <span id="hudLaserTag" class="hud-tag">CHEMCAM: STANDBY</span>
+          </div>
+        </div>
+
+        <!-- 6-Wheel Individual Drive Telemetry -->
+        <div class="subpanel">
+          <div class="subpanel-header">
+            <span>6-WHEEL TRACTION &amp; STEERING ACTUATORS</span>
+            <span id="wheelTotalPower" class="mono muted">LOAD: 0 W</span>
+          </div>
+          <div class="wheel-grid" id="wheelGrid">
+            <!-- Populated cleanly via JS for FL, FR, ML, MR, RL, RR -->
+          </div>
+        </div>
+
+        <!-- Rover Power & Environmental Status -->
+        <div class="subpanel">
+          <div class="subpanel-header">
+            <span>MMRTG &amp; THERMAL SUBSYSTEM</span>
+            <span id="coreTempText" class="mono">CORE: 24.6°C</span>
+          </div>
+          <div class="power-bars">
+            <div class="bar-row">
+              <span class="bar-label">BATTERY BUS</span>
+              <div class="progress-track"><div id="barBattery" class="progress-fill fill-cyan" style="width: 94%"></div></div>
+              <span id="valBattery" class="mono bar-val">94.0%</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">SOLAR + MMRTG</span>
+              <div class="progress-track"><div id="barSolar" class="progress-fill fill-green" style="width: 78%"></div></div>
+              <span id="valSolar" class="mono bar-val">182 W</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">MOTOR BUS DRAW</span>
+              <div class="progress-track"><div id="barDraw" class="progress-fill fill-amber" style="width: 12%"></div></div>
+              <span id="valDraw" class="mono bar-val">28 W</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CENTER COLUMN: TACTICAL TERRAIN MAP + MASTCAM FPV + ATTITUDE -->
+      <section class="panel panel-center">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span class="dot-accent"></span>
+            TACTICAL TERRAIN &amp; TARGET ADDRESS NAVIGATION
+          </div>
+          <div class="view-switcher">
+            <button class="chip-btn active" id="btnEnvDay" type="button">DAYLIGHT</button>
+            <button class="chip-btn" id="btnEnvNight" type="button">NIGHT OPS</button>
+            <button class="chip-btn" id="btnEnvDust" type="button">DUST STORM</button>
+          </div>
+        </div>
+
+        <!-- Working Spatial Target Address Bar -->
+        <div class="target-address-bar">
+          <div class="target-input-wrap">
+            <label for="targetAddressInput" class="micro-label">TARGET ADDRESS / COORDS</label>
+            <input
+              id="targetAddressInput"
+              type="text"
+              class="address-input"
+              placeholder="e.g. 180, -120 or 24.7136, 46.6753 or CRATER-ALPHA"
+              value="CRATER-ALPHA (210, -145)"
+              aria-label="Target waypoint address or coordinates"
+            />
+          </div>
+          <select id="sectorPresetSelect" class="preset-select" aria-label="Sector Presets">
+            <option value="">-- Waypoint Sectors --</option>
+            <option value="HOME-BASE (0, 0)">HOME-BASE (0, 0)</option>
+            <option value="CRATER-ALPHA (210, -145)">CRATER-ALPHA (210, -145)</option>
+            <option value="BASALT-RIDGE (-240, -190)">BASALT-RIDGE (-240, -190)</option>
+            <option value="ICE-CORE-SITE (290, 210)">ICE-CORE-SITE (290, 210)</option>
+            <option value="OUTPOST-WEST (-310, 175)">OUTPOST-WEST (-310, 175)</option>
+          </select>
+          <button id="btnNavigateAddress" class="btn btn-primary" type="button">NAVIGATE</button>
+          <button id="btnClearWaypoint" class="btn btn-ghost" type="button">CLEAR</button>
+        </div>
+
+        <!-- Dual Primary Viewports: Tactical Map + Live MastCam FPV -->
+        <div class="center-viewports">
+          <div class="canvas-stage map-stage">
+            <canvas id="terrainMapCanvas" width="700" height="390"></canvas>
+            <div class="hud-overlay-tl">
+              <span class="hud-tag" id="hudPosTag">POS: (0.0, 0.0) m</span>
+              <span class="hud-tag" id="hudGeoTag">LAT 18.4201°N · LON 77.4508°E</span>
+            </div>
+            <div class="hud-overlay-tr">
+              <span class="hud-tag" id="hudWaypointTag">WP: NONE</span>
+            </div>
+            <div class="hud-overlay-bl">
+              <span class="hud-tag muted-tag">Click anywhere on map to drop Target Address pin</span>
+            </div>
+          </div>
+
+          <div class="fpv-and-imu-row">
+            <!-- Live Simulated MastCam FPV Feed -->
+            <div class="canvas-stage fpv-stage">
+              <canvas id="mastCamCanvas" width="420" height="190"></canvas>
+              <div class="hud-overlay-tl">
+                <span class="hud-tag">MASTCAM-Z FPV</span>
+                <span id="hudCamFilterTag" class="hud-tag">OPTICAL RGB</span>
+              </div>
+              <div class="hud-overlay-tr">
+                <span id="hudMastAngles" class="hud-tag">PAN 0° · TILT -8°</span>
+              </div>
+            </div>
+
+            <!-- IMU Artificial Horizon & Kinematics Strip -->
+            <div class="imu-card">
+              <div class="subpanel-header">
+                <span>IMU ATTITUDE</span>
+                <span id="imuHeadingText" class="mono">HDG 000°</span>
+              </div>
+              <canvas id="imuHorizonCanvas" width="160" height="120"></canvas>
+              <div class="imu-readouts mono">
+                <div><span>VEL</span><strong id="valVelocity">0.00 m/s</strong></div>
+                <div><span>PITCH</span><strong id="valPitch">0.0°</strong></div>
+                <div><span>ROLL</span><strong id="valRoll">0.0°</strong></div>
+                <div><span>ODO</span><strong id="valOdometer">0.0 m</strong></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: WORKING CONTROLLERS & PACKET CONSOLE -->
+      <section class="panel panel-right">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span class="dot-accent"></span>
+            ROVER CONTROLLER &amp; ACTUATORS
+          </div>
+          <span id="gamepadBadge" class="hud-tag">KB READY · NO PAD</span>
+        </div>
+
+        <!-- Drive Mode & Throttle -->
+        <div class="subpanel">
+          <div class="subpanel-header">
+            <span>STEERING GEOMETRY MODE</span>
+            <span id="throttleBadge" class="mono">GAIN: 1.0x</span>
+          </div>
+          <div class="mode-grid">
+            <button class="mode-btn active" data-mode="ACKERMANN" type="button">ACKERMANN</button>
+            <button class="mode-btn" data-mode="POINT_TURN" type="button">POINT TURN</button>
+            <button class="mode-btn" data-mode="CRAB" type="button">CRAB STEER</button>
+            <button class="mode-btn" data-mode="AUTO" type="button">AUTO PILOT</button>
+          </div>
+          <div class="slider-row">
+            <label for="throttleSlider" class="micro-label">THROTTLE LIMIT</label>
+            <input id="throttleSlider" type="range" min="0.2" max="2.0" step="0.1" value="1.0" />
+            <span id="throttleValueText" class="mono">100%</span>
+          </div>
+        </div>
+
+        <!-- Dual Virtual Thumbsticks -->
+        <div class="sticks-row">
+          <div class="stick-box">
+            <div class="micro-label">DRIVE / STEER [W A S D]</div>
+            <div class="joystick-pad" id="driveStick" role="application" aria-label="Drive Virtual Joystick">
+              <div class="joystick-crosshair"></div>
+              <div class="joystick-knob" id="driveStickKnob"></div>
+            </div>
+            <div class="mono stick-readout" id="driveStickReadout">THR 0.00 · STR 0.00</div>
+          </div>
+
+          <div class="stick-box">
+            <div class="micro-label">MAST CAM [I J K L]</div>
+            <div class="joystick-pad" id="mastStick" role="application" aria-label="Mast Camera Virtual Joystick">
+              <div class="joystick-crosshair"></div>
+              <div class="joystick-knob knob-cyan" id="mastStickKnob"></div>
+            </div>
+            <button id="btnCenterMast" class="btn-mini" type="button">CENTER MAST</button>
+          </div>
+        </div>
+
+        <!-- Tactile D-Pad + Subsystem Switches -->
+        <div class="controls-split">
+          <div class="dpad-wrap" aria-label="Directional Drive Pad">
+            <button class="dpad-btn dpad-up" data-dpad="up" type="button" title="Forward [W]">▲</button>
+            <button class="dpad-btn dpad-left" data-dpad="left" type="button" title="Left [A]">◀</button>
+            <button class="dpad-btn dpad-stop" id="btnDpadStop" type="button" title="Brake [Space]">■</button>
+            <button class="dpad-btn dpad-right" data-dpad="right" type="button" title="Right [D]">▶</button>
+            <button class="dpad-btn dpad-down" data-dpad="down" type="button" title="Reverse [S]">▼</button>
+          </div>
+
+          <div class="actuator-grid">
+            <button class="act-btn active" id="btnHeadlights" type="button">LIGHTS [F]</button>
+            <button class="act-btn active" id="btnLidar" type="button">LIDAR [X]</button>
+            <button class="act-btn" id="btnArm" type="button">SAMPLE ARM [R]</button>
+            <button class="act-btn" id="btnLaser" type="button">CHEM LASER [C]</button>
+            <button class="act-btn" id="btnCamFilter" type="button">CAM MODE [V]</button>
+            <button class="act-btn" id="btnCollectSample" type="button">CORE DRILL [G]</button>
+          </div>
+        </div>
+
+        <!-- Sample Inventory & Live Command Packet Console -->
+        <div class="subpanel console-subpanel">
+          <div class="subpanel-header">
+            <span>ADDRESS COMMAND LINK / TELEMETRY LOG</span>
+            <span id="samplesCountText" class="mono">SAMPLES: 0/5</span>
+          </div>
+          <div id="packetLog" class="packet-log mono" aria-live="polite"></div>
+          <form id="cmdForm" class="cmd-input-row">
+            <input
+              id="cmdInput"
+              type="text"
+              class="address-input"
+              placeholder='Send command: e.g. GOTO 120,-80 | LASER | PING | {"cmd":"STOP"}'
+              autocomplete="off"
+            />
+            <button class="btn btn-primary" type="submit">SEND</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
